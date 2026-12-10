@@ -1,0 +1,14 @@
+name: rnaseq
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.11
+  - snakemake>=8
+  - pandas
+  - fastp
+  - hisat2
+  - samtools
+  - subread        # featureCounts
+  - multiqc

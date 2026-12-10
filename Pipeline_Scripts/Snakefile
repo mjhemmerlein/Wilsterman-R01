@@ -1,0 +1,106 @@
+# Samples to run:
+SAMPLES = glob_wildcards("01_input/{sample}_1.fq.gz").sample
+
+# Reference files
+GENOME = "Reference_Genome/GCF_049852395.1_HU_Pman_BW_mat_3.1_genomic.fna"
+GTF = "Reference_Genome/GCF_049852395.1_HU_Pman_BW_mat_3.1_genomic.gtf"
+INDEX = "Reference_Genome/pman"
+
+
+# Final outputs
+rule all:
+    input:
+        "Results/counts/counts.txt",
+        "Results/multiqc/multiqc_report.html"
+
+
+# Rule for trimming reads
+rule fastp:
+    input:
+        r1 = "01_input/{sample}_1.fq.gz",
+        r2 = "01_input/{sample}_2.fq.gz"
+    output:
+        r1 = "Results/fastp/{sample}_1_fastp.fq.gz",
+        r2 = "Results/fastp/{sample}_2_fastp.fq.gz",
+        html = "Results/reports/fastp/{sample}.fastp.html",
+        json = "Results/reports/fastp/{sample}.fastp.json"
+    log:
+        "Results/logs/fastp_{sample}.log"
+    shell:
+        """
+        fastp \
+        	--in1 {input.r1} \
+        	--out1 {output.r1} \
+            --in2 {input.r2} \
+            --out2 {output.r2} \
+            --html {output.html} \
+            --json {output.json} \
+            --cut_front --cut_front_window_size=1 --cut_front_mean_quality=3 \
+            --cut_tail --cut_tail_window_size=1 --cut_tail_mean_quality=3 \
+            --cut_right --cut_right_window_size=5 --cut_right_mean_quality=20 \
+            --length_required=36 2> {log}
+        """
+
+
+# Rule for building the HISAT2 index
+rule hisat2_build:
+    input:
+        GENOME
+    output:
+        expand(INDEX + ".{n}.ht2", n=range(1, 9))
+    log:
+        "Results/logs/hisat2_build.log"
+    shell:
+        "hisat2-build {input} {INDEX} > {log} 2>&1"
+
+
+# Rule for aligning reads
+rule hisat2_align:
+    input:
+        r1 = "Results/fastp/{sample}_1_fastp.fq.gz",
+        r2 = "Results/fastp/{sample}_2_fastp.fq.gz",
+        index = expand(INDEX + ".{n}.ht2", n=range(1, 9))
+    output:
+        bam = "Results/hisat2_align_paired/{sample}_fastp_Halign.bam",
+        summary = "Results/reports/hisat2/{sample}.txt"
+    log:
+        "Results/logs/hisat2_{sample}.log"
+    shell:
+        """
+        hisat2 \
+        	-q --mp 2,0 -x {INDEX} \
+            --summary-file {output.summary} \
+            -1 {input.r1} -2 {input.r2} 2> {log} | \
+        samtools view -Sbo {output.bam} -
+        """
+
+
+# Rule for counting reads per gene (all samples in one table)
+rule featurecounts:
+    input:
+        bams = expand("Results/hisat2_align_paired/{sample}_fastp_Halign.bam", sample=SAMPLES),
+        gtf = GTF
+    output:
+        counts = "Results/counts/counts.txt",
+        summary = "Results/counts/counts.txt.summary"
+    log:
+        "Results/logs/featurecounts.log"
+    shell:
+        """
+        featureCounts -O -M --fraction -p --countReadPairs -F GTF -t exon \
+            -a {input.gtf} -o {output.counts} {input.bams} 2> {log}
+        """
+
+
+# Rule for combined QC report
+rule multiqc:
+    input:
+        expand("Results/reports/fastp/{sample}.fastp.json", sample=SAMPLES),
+        expand("Results/reports/hisat2/{sample}.txt", sample=SAMPLES),
+        "Results/counts/counts.txt.summary"
+    output:
+        "Results/multiqc/multiqc_report.html"
+    log:
+        "Results/logs/multiqc.log"
+    shell:
+        "multiqc Results -o Results/multiqc -f > {log} 2>&1"
